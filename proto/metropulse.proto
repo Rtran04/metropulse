@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package metropulse;
+
+option go_package = "github.com/Rtran04/metropulse/proto";
+
+import "google/protobuf/timestamp.proto";
+
+// Train prediction message
+message Train {
+  string car = 1;
+  string destination = 2;
+  string destination_code = 3;
+  string destination_name = 4;
+  string group = 5;
+  string line = 6;
+  string location_code = 7;
+  string location_name = 8;
+  string min = 9;
+}
+
+// Request for predictions with filters
+message GetPredictionsRequest {
+  string line = 1;
+  string station = 2;
+  int32 hours = 3;
+  int32 limit = 4;
+}
+
+// Response with predictions
+message GetPredictionsResponse {
+  int32 count = 1;
+  repeated Train predictions = 2;
+  google.protobuf.Timestamp fetched_at = 3;
+}
+
+// Request for statistics
+message GetStatsRequest {
+  string line = 1;
+  int32 hours = 2;
+}
+
+// Response with statistics
+message GetStatsResponse {
+  string line = 1;
+  int32 total_predictions = 2;
+  double avg_wait_minutes = 3;
+  int32 unique_stations = 4;
+  google.protobuf.Timestamp calculated_at = 5;
+}
+
+// Health check request
+message HealthCheckRequest {}
+
+// Health check response
+message HealthCheckResponse {
+  string status = 1;
+  google.protobuf.Timestamp timestamp = 2;
+}
+
+// MetroPulse service definition
+service MetroPulseService {
+  // Get predictions with optional filters
+  rpc GetPredictions(GetPredictionsRequest) returns (GetPredictionsResponse);
+  
+  // Get statistics for a line
+  rpc GetStats(GetStatsRequest) returns (GetStatsResponse);
+  
+  // Health check
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+}

@@ -1,0 +1,58 @@
+package storage
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/Rtran04/metropulse/internal/wmata"
+)
+
+// FileStorage handles saving and loading predictions to/from json files
+
+type FileStorage struct {
+	filePath string
+}
+
+// NewFileStorage creates a new file storage instance
+func NewFileStorage (filePath string) *FileStorage {
+	return &FileStorage{filePath: filePath,
+	}
+}
+
+// save writes predictions into a json file
+func (fs *FileStorage) Save(predictions *wmata.PredictionsResponse) error {
+	// create directory if it doesnt exist
+	dir := filepath.Dir(fs.filePath)
+	if err := os.MkdirAll (dir, 0755); err != nil {
+		return fmt.Errorf("failed to create directory: %w", err)
+	}
+
+	// marhsal to JSOn with indentation for readability
+	data, err := json.MarshalIndent(predictions, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to marshal predictions: %w", err)
+	}
+	// write to file
+	if err := os.WriteFile(fs.filePath, data, 0644); err != nil {
+		return fmt.Errorf("failed to write predictions to file: %w", err)
+	}
+	return nil
+}
+
+// load reads predictions from the JSON file
+func (fs *FileStorage) Load() (*wmata.PredictionsResponse, error) {
+	data, err := os.ReadFile(fs.filePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("predictions file not found(has the collector been run yet?)")
+		}
+		return nil, fmt.Errorf("failed to read file: %w", err)
+		}
+		var predictions wmata.PredictionsResponse
+		if err := json.Unmarshal(data, &predictions); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal predictions: %w", err)
+		}
+		return &predictions, nil
+}

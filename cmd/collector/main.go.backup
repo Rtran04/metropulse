@@ -1,0 +1,73 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/Rtran04/metropulse/internal/storage"
+	"github.com/Rtran04/metropulse/internal/wmata" 
+)
+func main() {
+	// get WMATA API key from environment variable
+	apiKey := os.Getenv("WMATA_API_KEY")
+	if apiKey == "" {
+		log.Fatal("WMATA_API_KEY environment variable is required")
+	}
+
+	// initialize WMATA client
+	client := wmata.NewClient(apiKey)
+
+	// initalize file storage
+	store := storage.NewFileStorage("data/predictions.json")
+
+	// fetch initial data
+	log.Println("Fetching train predictions from WMATA...")
+	predictions, err := client.GetTrainPredictions("A01") // metro center station
+	if err != nil {
+		log.Fatalf("Failed to fetch train predictions: %v", err)
+	}
+
+	log.Printf("Received %d train predictions", len(predictions.Trains))
+
+	// save data to file
+	if err:= store.Save(predictions); err != nil {
+		log.Fatalf("failed to save predictionsL %v", err)
+		}
+	log.Println("Predictions saved to data/predictions.json")
+
+	// start http server
+	http.HandleFunc("/predictions", func(w http.ResponseWriter, r *http.Request) {
+		handlePredictions(w, r, store)
+	})
+
+	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(map[string]string{
+			"status": "healthy",
+			"time": time.Now().Format(time.RFC3339),
+		})
+	})
+
+	log.Println("Starting server on :8080")
+	log.Println("Try: curl http://localhost:8080/predictions")
+	if err := http.ListenAndServe(":8080", nil); err != nil{
+		log.Fatalf("Server failed: %v", err)
+	}
+}
+
+func handlePredictions(w http.ResponseWriter, r *http.Request, store *storage.FileStorage) {
+	predictions, err := store.Load()
+	if err != nil {
+		http.Error(w, "Failed to load predictions", http.StatusInternalServerError)
+		log.Printf("error loading predictions: %v", err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(predictions); err != nil {
+		log.Printf("Error encoding response: %v", err)
+	}
+}
