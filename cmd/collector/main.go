@@ -23,8 +23,17 @@ import (
 )
 const (
 	pollInterval = 30 * time.Second
-	stationCode = "A01" // Metro Center - changable to test other stations
 )
+
+var stationCodes = []string{
+	"A01", // Metro Center - Red Line
+	"C01", // Metro Center - Blue/Orange/Silver
+	"B01", // Gallery Place - Red Line
+	"F01", // Gallery Place - Green/Yellow
+	"D03", // L'Enfant Plaza - Blue/Orange/Silver
+	"F03", // L'Enfant Plaza - Green/Yellow
+}
+
 func main() {
 // load .env file
 	if err := godotenv.Load(); err != nil {
@@ -82,8 +91,10 @@ func main() {
 // startCollector runs in the background, fetching predictions periodically
 func startCollector(ctx context.Context, client *wmata.Client, store *storage.FileStorage, 
 	history *storage.HistoryStorage, db *database.DB, producer *kafka.Producer) {
-	// fetch on starup
-	fetchAndStore(ctx, client, store, history, db, producer)
+	// Fetch all stations on startup
+	for _, code := range stationCodes {
+		fetchAndStore(ctx, client, store, history, db, producer, code)
+	}
 
 	// ticker for periodic fetches
 	ticker := time.NewTicker(pollInterval)
@@ -95,7 +106,9 @@ func startCollector(ctx context.Context, client *wmata.Client, store *storage.Fi
 			log.Println("Collector shutting down...")
 			return
 		case <-ticker.C:
-			fetchAndStore (ctx, client, store, history, db, producer)
+			for _, code := range stationCodes {
+				fetchAndStore(ctx, client, store, history, db, producer, code)
+}
 		}
 	}
 
@@ -103,7 +116,7 @@ func startCollector(ctx context.Context, client *wmata.Client, store *storage.Fi
 
 // feetchAndStore gets data from WMATA and saves it to file storage
 func fetchAndStore(ctx context.Context, client *wmata.Client, store *storage.FileStorage, history *storage.HistoryStorage, db *database.DB,
-	producer *kafka.Producer) {
+	producer *kafka.Producer, stationCode string) {
 	log.Printf("[%s] Fetching predictions for station %s...", time.Now().Format("15:04:05"), stationCode)
 
 	predictions, err := client.GetTrainPredictions(stationCode)
@@ -150,37 +163,49 @@ func fetchAndStore(ctx context.Context, client *wmata.Client, store *storage.Fil
 
 // startServer sets up and runs the HTTP server
 func startServer(store *storage.FileStorage, history *storage.HistoryStorage, db *database.DB, cancelFunc context.CancelFunc) {
+	// Add CORS middleware
+	enableCORS := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			
+			if r.Method == "OPTIONS" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			
+			next(w, r)
+		}
+	}
+
 	mux := http.NewServeMux()
 
-	// latest predictions endpoint
-	mux.HandleFunc("/predictions", func (w http.ResponseWriter, r *http.Request) {
+	// Update all your handlers to use enableCORS
+	mux.HandleFunc("/predictions", enableCORS(func(w http.ResponseWriter, r *http.Request) {
 		handlePredictions(w, r, store)
-	})
+	}))
 
-	// history endpoint
-	mux.HandleFunc("/history", func (w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/history", enableCORS(func(w http.ResponseWriter, r *http.Request) {
 		handleHistory(w, r, history)
-	})
+	}))
 
-	//  health check
-	mux.HandleFunc("/health", func (w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/health", enableCORS(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(map[string]string{
 			"status": "healthy",
-			"time": time.Now().Format(time.RFC3339),
+			"time":   time.Now().Format(time.RFC3339),
 		})
-	})
+	}))
 
-	// database query endpoint
-	mux.HandleFunc("/db/predictions", func (w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/db/predictions", enableCORS(func(w http.ResponseWriter, r *http.Request) {
 		handleQuery(w, r, db)
-	})
+	}))
 
-		mux.HandleFunc("/stats", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/stats", enableCORS(func(w http.ResponseWriter, r *http.Request) {
 		handleStats(w, r, db)
-	})
-
+	}))
 	server := &http.Server{
 		Addr: ":8080",
 		Handler: mux,
